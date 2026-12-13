@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc"
 
 	"github.com/manuelarte/logevent"
@@ -111,6 +112,42 @@ func TestUpdateLogEventReturnsErrorWithoutInterceptor(t *testing.T) {
 
 	if !errors.Is(err, logevent.ErrLogEventNotInitialized) {
 		t.Fatalf("UpdateLogEvent() error = %v, want %v", err, logevent.ErrLogEventNotInitialized)
+	}
+}
+
+func TestUnaryServerInterceptorFilters(t *testing.T) {
+	t.Parallel()
+
+	var events []string
+
+	expectedErr := errors.New("handler error")
+	interceptor := UnaryServerInterceptor(testLogEvent{events: &events}, testLogInterface{entries: &events},
+		logevent.WithFilter(func(_ context.Context, e testLogEvent) bool {
+			events = append(events, "filter:"+e.value)
+
+			return e.value == "keep"
+		}))
+
+	for _, value := range []string{"skip", "keep"} {
+		resp, err := interceptor(t.Context(), nil, &grpc.UnaryServerInfo{FullMethod: "/test"},
+			func(ctx context.Context, _ any) (any, error) {
+				if err := logevent.UpdateLogEvent(ctx, func(e *testLogEvent) {
+					e.value = value
+				}); err != nil {
+					t.Fatalf("UpdateLogEvent() error = %v", err)
+				}
+
+				return "response", expectedErr
+			})
+
+		if resp != "response" || !errors.Is(err, expectedErr) {
+			t.Fatalf("interceptor() = (%v, %v), want (response, %v)", resp, err, expectedErr)
+		}
+	}
+
+	want := []string{"filter:skip", "filter:keep", "log:keep", "info:keep"}
+	if !cmp.Equal(events, want) {
+		t.Fatalf("events = %v, want %v", events, want)
 	}
 }
 

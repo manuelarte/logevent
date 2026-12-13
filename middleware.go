@@ -24,15 +24,17 @@ type (
 //
 // This design allows handlers to update the log event during request processing and ensures
 // the log event is only logged once and is thread-safe.
+// Options such as WithFilter control whether the completed event is emitted.
 func HandleWithLogEvent[L Logger, T any, PT PtrLogEvent[L, T]](
 	ctx context.Context,
 	t T,
 	logger L,
 	handler func(context.Context),
+	opts ...Option[T],
 ) {
 	tCopy := t // per-request copy
 
-	ctx, deferFunc := AddLogEventToContext[L, T, PT](ctx, tCopy)
+	ctx, deferFunc := AddLogEventToContext[L, T, PT](ctx, tCopy, opts...)
 	defer deferFunc(logger)
 
 	handler(ctx)
@@ -49,9 +51,11 @@ func HandleWithLogEvent[L Logger, T any, PT PtrLogEvent[L, T]](
 // This design allows handlers to update the log event during request processing and ensures
 // the log event is only logged once and is thread-safe.
 // To add more context to the log event, use UpdateLogEvent.
+// Options such as WithFilter control whether the completed event is emitted.
 func AddLogEventToContext[L Logger, T any, PT PtrLogEvent[L, T]](
 	parent context.Context,
 	t T,
+	opts ...Option[T],
 ) (context.Context, func(l L)) {
 	// Hack: bridge *T -> PT through interface assertion.
 	pt, ok := any(&t).(PT)
@@ -59,8 +63,14 @@ func AddLogEventToContext[L Logger, T any, PT PtrLogEvent[L, T]](
 		panic("invalid type arguments: expected PT to be *T implementing logevent.LogEvent")
 	}
 
+	var config options[T]
+	for _, opt := range opts {
+		opt(&config)
+	}
+
 	wle := &wrapperLogEvent[L, T, PT]{
-		le: pt,
+		le:      pt,
+		filters: config.filters,
 	}
 	newCtx := context.WithValue(parent, logEventKey[L, T, PT]{}, wle)
 

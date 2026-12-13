@@ -13,7 +13,8 @@ var (
 	// but the log event was not initialized.
 	ErrLogEventNotInitialized = errors.New("LogEvent not initialized")
 
-	// ErrUpdatingLoggedEvent error returned when trying to update a log event that has already been logged.
+	// ErrUpdatingLoggedEvent is returned when trying to update a finalized event,
+	// whether it was logged or skipped by a filter.
 	ErrUpdatingLoggedEvent = errors.New("LogEvent already logged")
 )
 

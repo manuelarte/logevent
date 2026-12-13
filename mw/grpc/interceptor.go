@@ -20,6 +20,7 @@ import (
 // The interceptor wraps each RPC call, creates a per-call copy of the log event, stores it
 // in the context, and logs it after the handler completes. RPC handlers can update the log event
 // using middlewares.UpdateLogEvent during RPC processing.
+// Options such as logevent.WithFilter control whether the completed event is emitted.
 //
 // Example:
 //
@@ -42,6 +43,7 @@ import (
 func UnaryServerInterceptor[L logevent.Logger, T any, PT logevent.PtrLogEvent[L, T]](
 	t T,
 	logger L,
+	opts ...logevent.Option[T],
 ) grpc.UnaryServerInterceptor {
 	return func(
 		ctx context.Context,
@@ -56,7 +58,7 @@ func UnaryServerInterceptor[L logevent.Logger, T any, PT logevent.PtrLogEvent[L,
 
 		logevent.HandleWithLogEvent[L, T, PT](ctx, t, logger, func(ctxWithLogEvent context.Context) {
 			resp, err = handler(ctxWithLogEvent, req)
-		})
+		}, opts...)
 
 		return resp, err
 	}

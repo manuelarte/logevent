@@ -18,6 +18,7 @@ import (
 // The middleware wraps each request, creates a per-request copy of the log event, stores it
 // in the context, and logs it after the handler completes. Handlers can update the log event
 // using UpdateLogEvent during request processing.
+// Options such as logevent.WithFilter control whether the completed event is emitted.
 //
 // Example:
 //
@@ -36,13 +37,14 @@ import (
 func AddLogEventMiddleware[L logevent.Logger, T any, PT logevent.PtrLogEvent[L, T]](
 	t T,
 	logger L,
+	opts ...logevent.Option[T],
 ) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			logevent.HandleWithLogEvent[L, T, PT](r.Context(), t, logger, func(ctx context.Context) {
 				r = r.WithContext(ctx)
 				next.ServeHTTP(w, r)
-			})
+			}, opts...)
 		})
 	}
 }
