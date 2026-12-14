@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.1.0](https://github.com/manuelarte/logevent/compare/v0.0.7...v0.1.0) (2026-12-14)
+## [0.0.8](https://github.com/manuelarte/logevent/compare/v0.0.7...v0.0.8) (2026-12-14)
 
 
 ### Features
