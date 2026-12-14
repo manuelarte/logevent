@@ -55,7 +55,7 @@ func processTask(ctx context.Context, logger *slog.Logger, task examples.MyLogEv
 	ctx, finish := logevent.AddLogEventToContext[*slog.Logger](
 		ctx,
 		examples.MyLogEvent{TaskID: task.TaskID},
-		logevent.WithFilter(func(_ context.Context, e examples.MyLogEvent) bool {
+		logevent.WithFilter(func(_ context.Context, e examples.MyLogEvent) logevent.FilterDecision {
 			return e.Err != nil || e.Elapsed >= slowThreshold
 		}),
 	)

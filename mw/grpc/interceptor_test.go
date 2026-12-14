@@ -122,7 +122,7 @@ func TestUnaryServerInterceptorFilters(t *testing.T) {
 
 	expectedErr := errors.New("handler error")
 	interceptor := UnaryServerInterceptor(testLogEvent{events: &events}, testLogInterface{entries: &events},
-		logevent.WithFilter(func(_ context.Context, e testLogEvent) bool {
+		logevent.WithFilter(func(_ context.Context, e testLogEvent) logevent.FilterDecision {
 			events = append(events, "filter:"+e.value)
 
 			return e.value == "keep"

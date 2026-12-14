@@ -13,30 +13,34 @@ func TestHandleWithLogEventFilters(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
-		results []bool
+		results []FilterDecision
 		want    []string
 	}{
 		"no filters": {
 			want: []string{"handler", "log:updated", "info:updated"},
 		},
 		"accepted": {
-			results: []bool{true},
+			results: []FilterDecision{Emit},
 			want:    []string{"handler", "filter", "log:updated", "info:updated"},
 		},
 		"rejected": {
-			results: []bool{false},
+			results: []FilterDecision{Skip},
+			want:    []string{"handler", "filter"},
+		},
+		"zero value skips": {
+			results: make([]FilterDecision, 1),
 			want:    []string{"handler", "filter"},
 		},
 		"all accepted": {
-			results: []bool{true, true},
+			results: []FilterDecision{Emit, Emit},
 			want:    []string{"handler", "filter", "filter", "log:updated", "info:updated"},
 		},
 		"second rejected": {
-			results: []bool{true, false},
+			results: []FilterDecision{Emit, Skip},
 			want:    []string{"handler", "filter", "filter"},
 		},
 		"short circuit": {
-			results: []bool{false, true},
+			results: []FilterDecision{Skip, Emit},
 			want:    []string{"handler", "filter"},
 		},
 	}
@@ -48,7 +52,7 @@ func TestHandleWithLogEventFilters(t *testing.T) {
 
 			opts := make([]Option[testLogEvent], 0, len(tt.results))
 			for _, result := range tt.results {
-				opts = append(opts, WithFilter(func(_ context.Context, e testLogEvent) bool {
+				opts = append(opts, WithFilter(func(_ context.Context, e testLogEvent) FilterDecision {
 					if e.value != "updated" {
 						t.Errorf("filter value = %q, want updated", e.value)
 					}
@@ -89,16 +93,16 @@ func TestFilterReceivesCanceledContext(t *testing.T) {
 		func(context.Context) {
 			cancel()
 		},
-		WithFilter(func(ctx context.Context, _ testLogEvent) bool {
+		WithFilter(func(ctx context.Context, _ testLogEvent) FilterDecision {
 			if err := ctx.Err(); !errors.Is(err, context.Canceled) {
 				t.Errorf("filter context error = %v, want context.Canceled", err)
 			}
 
-			return false
+			return Skip
 		}))
 }
 
-func TestFilteredEventFinalizesOnce(t *testing.T) {
+func TestBooleanFilterWithDecisionFilter(t *testing.T) {
 	t.Parallel()
 
 	for _, accepted := range []bool{true, false} {
@@ -112,12 +116,61 @@ func TestFilteredEventFinalizesOnce(t *testing.T) {
 
 			var events []string
 
-			calls := 0
-			ctx, finish := AddLogEventToContext[testLogInterface](t.Context(), testLogEvent{events: &events},
-				WithFilter(func(_ context.Context, _ testLogEvent) bool {
-					calls++
+			HandleWithLogEvent(t.Context(), testLogEvent{events: &events}, testLogInterface{entries: &events},
+				func(ctx context.Context) {
+					if err := UpdateLogEvent(ctx, func(e *testLogEvent) {
+						e.value = "updated"
+					}); err != nil {
+						t.Fatalf("UpdateLogEvent() error = %v", err)
+					}
+				},
+				WithFilter(func(_ context.Context, e testLogEvent) bool {
+					if e.value != "updated" {
+						t.Errorf("filter value = %q, want updated", e.value)
+					}
+
+					events = append(events, "bool-filter")
 
 					return accepted
+				}),
+				WithFilter(func(_ context.Context, _ testLogEvent) FilterDecision {
+					events = append(events, "decision-filter")
+
+					return Emit
+				}))
+
+			want := []string{"bool-filter"}
+			if accepted {
+				want = append(want, "decision-filter", "log:updated", "info:updated")
+			}
+
+			if !cmp.Equal(events, want) {
+				t.Fatalf("events = %v, want %v", events, want)
+			}
+		})
+	}
+}
+
+func TestFilteredEventFinalizesOnce(t *testing.T) {
+	t.Parallel()
+
+	for _, decision := range []FilterDecision{Emit, Skip} {
+		name := "rejected"
+		if decision == Emit {
+			name = "accepted"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var events []string
+
+			calls := 0
+			ctx, finish := AddLogEventToContext[testLogInterface](t.Context(), testLogEvent{events: &events},
+				WithFilter(func(_ context.Context, _ testLogEvent) FilterDecision {
+					calls++
+
+					return decision
 				}))
 
 			var wg sync.WaitGroup
@@ -137,7 +190,7 @@ func TestFilteredEventFinalizesOnce(t *testing.T) {
 			}
 
 			want := []string(nil)
-			if accepted {
+			if decision == Emit {
 				want = []string{"log:", "info:"}
 			}
 
@@ -183,10 +236,10 @@ func TestHandleWithLogEventFiltersAfterPanic(t *testing.T) {
 
 			panic(panicValue)
 		},
-		WithFilter(func(_ context.Context, e testLogEvent) bool {
+		WithFilter(func(_ context.Context, e testLogEvent) FilterDecision {
 			events = append(events, "filter:"+e.value)
 
-			return false
+			return Skip
 		}))
 }
 
@@ -199,7 +252,7 @@ func TestFilterPanicFinalizesEvent(t *testing.T) {
 
 	calls := 0
 	ctx, finish := AddLogEventToContext[testLogInterface](t.Context(), testLogEvent{events: &events},
-		WithFilter(func(_ context.Context, _ testLogEvent) bool {
+		WithFilter(func(_ context.Context, _ testLogEvent) FilterDecision {
 			calls++
 
 			panic(panicValue)
@@ -229,11 +282,21 @@ func TestFilterPanicFinalizesEvent(t *testing.T) {
 func TestWithFilterRejectsNil(t *testing.T) {
 	t.Parallel()
 
-	defer func() {
-		if recover() == nil {
-			t.Fatal("WithFilter(nil) did not panic")
-		}
-	}()
+	tests := map[string]func(){
+		"decision": func() { WithFilter[testLogEvent, FilterDecision](nil) },
+		"bool":     func() { WithFilter[testLogEvent, bool](nil) },
+	}
+	for name, call := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	WithFilter[testLogEvent](nil)
+			defer func() {
+				if recover() == nil {
+					t.Fatal("WithFilter(nil) did not panic")
+				}
+			}()
+
+			call()
+		})
+	}
 }

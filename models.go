@@ -29,7 +29,7 @@ type (
 		mu        sync.Mutex
 		finalized bool
 		le        PT
-		filters   []func(context.Context, T) bool
+		filters   []func(context.Context, T) FilterDecision
 	}
 )
 

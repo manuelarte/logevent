@@ -258,8 +258,19 @@ middleware := logeventhttp.AddLogEventMiddleware(
 )
 ```
 
-Return `true` to emit or `false` to skip. The filter sees the final event,
-including updates made by the handler. Populate status, duration, and error
+Filters can return `logevent.FilterDecision` (`logevent.Emit` to log,
+`logevent.Skip` to skip), or plain `bool` (`true` to log, `false` to skip).
+The zero value of `logevent.FilterDecision` is `logevent.Skip`.
+For concise conditions, use a boolean predicate:
+
+```go
+logevent.WithFilter(func(_ context.Context, e RequestLog) bool {
+    return e.Err != nil || e.Duration >= 200*time.Millisecond
+})
+```
+
+Both styles can be combined in the same option list. The filter sees the final
+event, including updates made by the handler. Populate status, duration, and error
 fields yourself; filtering does not automatically capture completion metadata.
 Multiple filters must all accept the event and stop at the first rejection.
 
