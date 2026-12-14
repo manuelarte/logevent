@@ -23,12 +23,13 @@ type (
 	}
 
 	// wrapperLogEvent gives some concurrency support to a logevent.LogEvent.
-	// It ensures the Log method is called only once (via [sync.Once]) and protects
+	// It ensures the event is finalized only once and protects
 	// concurrent updates to the underlying log event with a mutex.
 	wrapperLogEvent[L Logger, T any, PT PtrLogEvent[L, T]] struct {
-		mu     sync.Mutex
-		logged bool
-		le     PT
+		mu        sync.Mutex
+		finalized bool
+		le        PT
+		filters   []func(context.Context, T) FilterDecision
 	}
 )
 
@@ -37,7 +38,7 @@ func (w *wrapperLogEvent[L, T, PT]) Update(f func(t PT)) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if w.logged {
+	if w.finalized {
 		return ErrUpdatingLoggedEvent
 	}
 
@@ -46,15 +47,22 @@ func (w *wrapperLogEvent[L, T, PT]) Update(f func(t PT)) error {
 	return nil
 }
 
-// Log call the inner logevent.LogEvent to log.
+// Log finalizes the event and logs it if all filters accept it.
 func (w *wrapperLogEvent[L, T, PT]) Log(ctx context.Context, li L) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if w.logged {
+	if w.finalized {
 		return
 	}
 
+	w.finalized = true
+
+	for _, filter := range w.filters {
+		if !filter(ctx, *w.le) {
+			return
+		}
+	}
+
 	w.le.Log(ctx, li)
-	w.logged = true
 }

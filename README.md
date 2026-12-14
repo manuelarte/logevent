@@ -227,6 +227,59 @@ func (s transferMoneyServer) Transfer(ctx context.Context, req *TransferMoneyReq
 }
 ```
 
+### Filtering completed events
+
+Pass `logevent.WithFilter` to `AddLogEventToContext`, `HandleWithLogEvent`,
+the HTTP middleware, or the gRPC interceptor to decide whether to emit the
+completed event. Existing calls without filters continue to log every event.
+
+```go
+type RequestLog struct {
+    Status   int
+    Duration time.Duration
+    Err      error
+}
+
+func (e RequestLog) Log(ctx context.Context, logger *slog.Logger) {
+    logger.InfoContext(ctx, "request completed",
+        slog.Int("status", e.Status),
+        slog.Duration("duration", e.Duration),
+        slog.Any("error", e.Err),
+    )
+}
+
+middleware := logeventhttp.AddLogEventMiddleware(
+    RequestLog{},
+    slog.Default(),
+    logevent.WithFilter(func(_ context.Context, e RequestLog) bool {
+        return e.Err != nil || e.Status != http.StatusOK ||
+            e.Duration >= 200*time.Millisecond
+    }),
+)
+```
+
+Filters can return `logevent.FilterDecision` (`logevent.Emit` to log,
+`logevent.Skip` to skip), or plain `bool` (`true` to log, `false` to skip).
+The zero value of `logevent.FilterDecision` is `logevent.Skip`.
+For concise conditions, use a boolean predicate:
+
+```go
+logevent.WithFilter(func(_ context.Context, e RequestLog) bool {
+    return e.Err != nil || e.Duration >= 200*time.Millisecond
+})
+```
+
+Both styles can be combined in the same option list. The filter sees the final
+event, including updates made by the handler. Populate status, duration, and error
+fields yourself; filtering does not automatically capture completion metadata.
+Multiple filters must all accept the event and stop at the first rejection.
+
+Filters execute under the event lock, including during panic unwinding. Do not
+call `UpdateLogEvent` on the same event from a filter, or retain or mutate
+reference-backed event fields. Any shared filter state must be concurrency-safe.
+Finalization happens once even when skipped, and subsequent updates return
+`ErrUpdatingLoggedEvent`. A nil filter is invalid and panics at configuration time.
+
 ## Architecture
 
 This library provides an HTTP middleware and a gRPC interceptor, but also a
@@ -277,6 +330,7 @@ func (e transferLogEvent) Log(ctx context.Context, li *slog.Logger) {
 For runnable examples check the [examples](examples) folder:
 
 - Canonical logging example: [`examples/canonical/main.go`](examples/canonical/main.go)
+- Filtering example: [`examples/filter/main.go`](examples/filter/main.go)
 - HTTP example: [`examples/http/main.go`](examples/http/main.go)
 - gRPC example: [`examples/grpc/main.go`](examples/grpc/main.go)
 

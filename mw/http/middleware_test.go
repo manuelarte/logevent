@@ -90,6 +90,42 @@ func TestUpdateLogEventReturnsErrorWithoutMiddleware(t *testing.T) {
 	}
 }
 
+func TestAddLogEventMiddlewareFilters(t *testing.T) {
+	t.Parallel()
+
+	var events []string
+
+	middleware := AddLogEventMiddleware(testLogEvent{events: &events}, testLogInterface{entries: &events},
+		logevent.WithFilter(func(_ context.Context, e testLogEvent) logevent.FilterDecision {
+			events = append(events, "filter:"+e.value)
+
+			return e.value == "/keep"
+		}))
+	handler := middleware(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		if err := logevent.UpdateLogEvent(r.Context(), func(e *testLogEvent) {
+			e.value = r.URL.Path
+		}); err != nil {
+			t.Fatalf("UpdateLogEvent() error = %v", err)
+		}
+
+		w.WriteHeader(nethttp.StatusAccepted)
+	}))
+
+	for _, path := range []string{"/skip", "/keep"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), nethttp.MethodGet, path, nil))
+
+		if rec.Code != nethttp.StatusAccepted {
+			t.Fatalf("status code = %d, want %d", rec.Code, nethttp.StatusAccepted)
+		}
+	}
+
+	want := []string{"filter:/skip", "filter:/keep", "log:/keep", "info:/keep"}
+	if !cmp.Equal(events, want) {
+		t.Fatalf("events = %v, want %v", events, want)
+	}
+}
+
 type testLogInterface struct {
 	entries *[]string
 }
