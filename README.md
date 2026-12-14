@@ -319,6 +319,7 @@ func (e transferLogEvent) Log(ctx context.Context, li *slog.Logger) {
 For runnable examples check the [examples](examples) folder:
 
 - Canonical logging example: [`examples/canonical/main.go`](examples/canonical/main.go)
+- Filtering example: [`examples/filter/main.go`](examples/filter/main.go)
 - HTTP example: [`examples/http/main.go`](examples/http/main.go)
 - gRPC example: [`examples/grpc/main.go`](examples/grpc/main.go)
 
